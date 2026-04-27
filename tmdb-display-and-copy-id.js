@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         TMDB - Display and Copy ID
+// @name         TMDB - Display and Copy Folder Name
 // @namespace    http://tampermonkey.net/
-// @version      1.3
-// @description  Displays the TMDB ID next to the title and copies it to the clipboard on click, with extensive debug logs.
-// @author       ChatGPT
+// @version      1.4
+// @description  Displays the full Emby folder name next to the title and copies it to the clipboard on click.
+// @author       Gemini/ChatGPT
 // @match        https://www.themoviedb.org/*
 // @grant        GM_setClipboard
 // ==/UserScript==
@@ -12,105 +12,87 @@
     'use strict';
 
     function displayTmdbId() {
-        console.log('TMDB Debug: displayTmdbId() function called.');
-
         const pathSegments = window.location.pathname.split('/');
-        console.log('TMDB Debug: Path segments ->', pathSegments);
 
-        // Check if on a valid movie or TV show page.
-        if (pathSegments.length < 3 || (pathSegments[1] !== 'movie' && pathSegments[1] !== 'tv')) {
-            console.log('TMDB Debug: Not a movie or TV show page. Exiting.');
-            return;
-        }
+        // Only run on movie or tv pages
+        if (pathSegments.length < 3 || (pathSegments[1] !== 'movie' && pathSegments[1] !== 'tv')) return;
 
-        // Find the main title element on the page.
         const titleElement = document.querySelector("div.title > h2");
-        if (!titleElement) {
-            console.warn('TMDB Debug: Title element (h2.title) not found. Exiting.');
-            return;
-        }
+        if (!titleElement) return;
 
-        let idPart = pathSegments[2];
-        console.log('TMDB Debug: URL ID part ->', idPart);
-
-        // Extract the numeric ID from the URL part (e.g., '123-example-title').
-        if (idPart.includes('-')) {
-            const splitId = idPart.split('-');
-            idPart = splitId[0];
-            console.log('TMDB Debug: Extracted numeric ID part ->', idPart);
-        }
-
+        // 1. Get numeric ID
+        let idPart = pathSegments[2].split('-')[0];
         const id = parseInt(idPart, 10);
-        if (isNaN(id)) {
-            console.error('TMDB Debug: Failed to parse ID. Exiting.');
-            return;
-        }
-        console.log('TMDB Debug: Final parsed TMDB ID ->', id);
+        if (isNaN(id)) return;
 
-        const idFormat = `[tmdbid=${id}]`;
+        // 2. Get Title and Year safely
+        const movieTitle = titleElement.querySelector('a')?.innerText.trim() || "Unknown";
+        const yearMatch = titleElement.querySelector('span.release_date')?.innerText.match(/\d{4}/);
+        const year = yearMatch ? yearMatch[0] : "0000";
 
-        // Check for an existing ID span to avoid duplicates.
-        const existingSpan = titleElement.querySelector('.tmdb-id-span');
-        if (existingSpan) {
-            console.log('TMDB Debug: Existing ID span found.');
-            if (existingSpan.textContent === idFormat) {
-                console.log('TMDB Debug: ID is already displayed and correct. Exiting.');
-                return;
+        // 3. Get Language (Scrape the sidebar)
+        let langCode = "XX";
+        const facts = document.querySelectorAll('.facts p');
+        facts.forEach(p => {
+            if (p.innerText.includes('Original Language')) {
+                // Gets the language name, then slices to first 2 letters and uppercases (e.g., French -> FR)
+                let fullLang = p.innerText.replace('Original Language', '').trim();
+                // Simple logic: Use first two letters as a guess, or keep full name
+                langCode = fullLang.substring(0, 2).toUpperCase();
             }
-            console.log('TMDB Debug: Existing ID is outdated. Removing old span.');
+        });
+
+        // 4. Construct the Final String
+        const finalString = `${movieTitle} (${year}) [${langCode}] [tmdbid-${id}]`;
+
+        // Check for existing span
+        const existingSpan = titleElement.querySelector('.tmdb-folder-span');
+        if (existingSpan) {
+            if (existingSpan.getAttribute('data-full-string') === finalString) return;
             existingSpan.remove();
         }
 
-        // Create the new span element.
+        // 5. Create and Style the Display Span
         const idSpan = document.createElement('span');
-        idSpan.className = 'tmdb-id-span';
-        idSpan.textContent = idFormat;
-        idSpan.style.fontSize = '1.5rem';
-        idSpan.style.color = 'var(--text-muted)';
-        idSpan.style.marginLeft = '10px';
+        idSpan.className = 'tmdb-folder-span';
+        idSpan.setAttribute('data-full-string', finalString);
+        idSpan.textContent = ` ${finalString}`; // Show the WHOLE folder name in the title
+
+        idSpan.style.fontSize = '1.1rem';
+        idSpan.style.fontWeight = 'normal';
+        idSpan.style.color = '#90cea1'; // TMDB green color for visibility
+        idSpan.style.backgroundColor = 'rgba(0,0,0,0.1)';
+        idSpan.style.padding = '2px 8px';
+        idSpan.style.borderRadius = '5px';
+        idSpan.style.marginLeft = '15px';
         idSpan.style.cursor = 'pointer';
-        idSpan.title = 'Click to copy ID';
-        console.log('TMDB Debug: New ID span created.');
+        idSpan.style.border = '1px dashed #90cea1';
+        idSpan.title = 'Click to copy full folder name';
 
-        // Add click-to-copy functionality.
+        // Click to copy functionality
         idSpan.addEventListener('click', () => {
-            // Get all visible text within the titleElement, including the new span.
-            const fullTitleText = titleElement.innerText;
+            GM_setClipboard(finalString, 'text');
 
-            GM_setClipboard(fullTitleText, 'text');
-            console.log('TMDB Debug: copied to clipboard ->', fullTitleText);
+            // Visual feedback
+            const originalText = idSpan.textContent;
+            idSpan.textContent = ' ✅ Copied to Clipboard!';
+            idSpan.style.color = '#fff';
+            idSpan.style.backgroundColor = '#01b4e4'; // TMDB blue
 
-            // Visual feedback.
-            idSpan.textContent = ' [tmdbid copied!]';
             setTimeout(() => {
-                idSpan.textContent = idFormat;
-                console.log('TMDB Debug: Restored ID span text.');
-            }, 1500);
+                idSpan.textContent = originalText;
+                idSpan.style.color = '#90cea1';
+                idSpan.style.backgroundColor = 'rgba(0,0,0,0.1)';
+            }, 1000);
         });
 
-        // Append the span to the title element.
         titleElement.appendChild(idSpan);
-        console.log('TMDB Debug: ID span appended to title element.');
     }
 
-    // Use a MutationObserver to watch for changes in the DOM.
-    const observer = new MutationObserver((mutations) => {
-        mutations.forEach(mutation => {
-            if (mutation.type === 'childList') {
-                console.log('TMDB Debug: DOM mutation detected. Calling displayTmdbId() again.');
-                displayTmdbId();
-            }
-        });
-    });
+    // Observer to handle page transitions (TMDB is a Single Page App)
+    const observer = new MutationObserver(() => displayTmdbId());
+    const mainContent = document.querySelector('main');
+    if (mainContent) observer.observe(mainContent, { childList: true, subtree: true });
 
-    const mainContent = document.querySelector('.main_content');
-    if (mainContent) {
-        observer.observe(mainContent, { childList: true, subtree: true });
-        console.log('TMDB Debug: MutationObserver started on main content.');
-    } else {
-        console.warn('TMDB Debug: Could not find .main_content to observe.');
-    }
-
-    // Run the script once on initial page load.
     displayTmdbId();
 })();
